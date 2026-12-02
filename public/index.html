@@ -554,7 +554,7 @@
 
     // Loads the server's results from the last refresh. The server refreshes from
     // GitHub hourly on its own; `refresh` (the Refresh button) asks it to do so
-    // now, which it allows once the last fetch is an hour old.
+    // now, which it allows unless GitHub has rate-limited it.
     async function fetchPRs({ background = false, refresh = false } = {}) {
       if (background) {
         refreshIndicator.classList.add("visible");
@@ -826,15 +826,18 @@
     }
 
     function renderLastUpdated() {
+      // nextRefreshAt is the rate-limit reset while rate limited, otherwise the
+      // next automatic refresh.
       const waiting = nextRefreshAt > Date.now();
-      refreshBtn.disabled = waiting;
-      refreshBtn.title = waiting
-        ? `${rateLimited ? "GitHub rate limit hit. " : ""}Next refresh available at ${formatTime(nextRefreshAt)}`
+      const blocked = rateLimited && waiting;
+      refreshBtn.disabled = blocked;
+      refreshBtn.title = blocked
+        ? `GitHub rate limit hit. Refresh available at ${formatTime(nextRefreshAt)}`
         : "Fetch the latest PRs from GitHub";
 
       let text = lastFetched ? `Updated ${timeAgo(lastFetched)}` : "";
       if (waiting) {
-        text += `${text ? " · " : ""}${rateLimited ? "GitHub rate limit hit, " : ""}next refresh ${formatTime(nextRefreshAt)}`;
+        text += `${text ? " · " : ""}${blocked ? "GitHub rate limit hit, refresh available" : "auto-refresh"} ${formatTime(nextRefreshAt)}`;
       }
       if (refreshFailed) {
         text += `${text ? " · " : ""}refresh failed, check the server log`;

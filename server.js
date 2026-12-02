@@ -7,8 +7,8 @@ const app = express();
 const PORT = Number(process.env.PORT || 3000);
 const SLEEP_FILE = path.join(__dirname, "sleep.json");
 const BLOCKLIST_FILE = path.join(__dirname, "blocklist.json");
-// GitHub is queried at most once per REFRESH_INTERVAL_MS: automatically by the
-// server, or earlier via the Refresh button if the last fetch is that old. Page
+// The server refreshes from GitHub automatically every REFRESH_INTERVAL_MS, and
+// the Refresh button can refresh any time unless GitHub has rate-limited us. Page
 // loads, tabs, and every dev server read one on-disk copy of the results, so they
 // never spend the GraphQL quota (5,000 points/hour, shared with every other gh
 // user on the account).
@@ -357,11 +357,11 @@ app.get("/api/prs", (req, res) => {
   sendPRs(res, readCache());
 });
 
-// Queries GitHub unless the last refresh was under an hour ago or we are rate
-// limited; either way the response carries the current results.
+// Queries GitHub unless we are rate limited; either way the response carries
+// the current results.
 app.post("/api/prs/refresh", async (req, res) => {
   let cache = readCache();
-  if (nextRefreshAt(cache) > Date.now()) {
+  if (cache.rateLimitedUntil > Date.now()) {
     return sendPRs(res, cache, 429);
   }
 

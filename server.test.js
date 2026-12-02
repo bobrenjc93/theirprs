@@ -414,22 +414,16 @@ describe("GET /api/prs", { concurrency: false }, () => {
     assert.equal(fixture.calls.length, callsAfterRefresh);
   });
 
-  test("allows one GitHub refresh per hour", async () => {
+  test("refreshes from GitHub on request even within the hour", async () => {
     await fetchPRs([pr(1)], { [REPO]: [detail(1)] });
     fixture.prs = [pr(1), pr(2)];
     fixture.detailsByRepo = { [REPO]: [detail(1), detail(2)] };
-    fixture.calls = [];
 
-    const throttled = await refresh();
-    assert.equal(throttled.status, 429);
-    assert.deepEqual(ids(await throttled.json()), [`${REPO}#1`]);
-    assert.ok(Date.parse(throttled.headers.get("X-Next-Refresh-At")) > Date.now() + 59 * 60 * 1000);
-    assert.deepEqual(fixture.calls, []);
-
-    expireCache();
     const response = await refresh();
     assert.equal(response.status, 200);
     assert.deepEqual(ids(await response.json()), [`${REPO}#1`, `${REPO}#2`]);
+    // The next automatic refresh moves to an hour after this one.
+    assert.ok(Date.parse(response.headers.get("X-Next-Refresh-At")) > Date.now() + 59 * 60 * 1000);
   });
 
   test("shares one GitHub fetch between concurrent refreshes", async () => {
