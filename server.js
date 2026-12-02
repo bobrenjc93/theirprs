@@ -176,13 +176,22 @@ async function loadRemainingOpinionatedReviews(repo, number, reviews) {
   }
 }
 
-function hasOtherHumanApproval(detail, viewerLogin) {
+// Bots whose approval takes a PR out of the queue the way a human's does.
+// Approvals from any other bot are ignored.
+const TRUSTED_APPROVER_BOTS = new Set(["pytorchgreenlight"]);
+
+function hasOtherApproval(detail, viewerLogin) {
   const reviews = detail?.latestOpinionatedReviews?.nodes;
   const viewer = viewerLogin.toLowerCase();
-  return Array.isArray(reviews) && reviews.some((review) =>
-    review?.state === "APPROVED" && review.author?.__typename === "User" &&
-    review.author.login && review.author.login.toLowerCase() !== viewer
-  );
+  return Array.isArray(reviews) && reviews.some((review) => {
+    const login = review?.author?.login?.toLowerCase();
+    if (review?.state !== "APPROVED" || !login) {
+      return false;
+    }
+    return review.author.__typename === "Bot"
+      ? TRUSTED_APPROVER_BOTS.has(login)
+      : review.author.__typename === "User" && login !== viewer;
+  });
 }
 
 function isReReviewRequested(detail, viewerLogin) {
@@ -261,7 +270,7 @@ async function fetchPRsFromGitHub() {
         const detail = details.data.repository?.[`pr${pr.number}`];
         await loadRemainingOpinionatedReviews(repo, pr.number, detail?.latestOpinionatedReviews);
         pr.reviewDecision = (detail && detail.reviewDecision) || "";
-        pr.hasOtherHumanApproval = hasOtherHumanApproval(detail, viewerLogin);
+        pr.hasOtherApproval = hasOtherApproval(detail, viewerLogin);
         pr.isReReviewRequested = isReReviewRequested(detail, viewerLogin);
       }));
     } catch (error) {
@@ -271,7 +280,7 @@ async function fetchPRsFromGitHub() {
       }
       for (const pr of repoPrs) {
         pr.reviewDecision = "";
-        pr.hasOtherHumanApproval = false;
+        pr.hasOtherApproval = false;
         pr.isReReviewRequested = false;
       }
     }
@@ -292,9 +301,10 @@ function filterPRs(prs, viewerLogin) {
       return false;
     }
 
-    // Bot approvals do not replace a human review. Our own earlier approval
-    // also does not clear a new request to review again.
-    if (pr.hasOtherHumanApproval) {
+    // Another human's approval, or a trusted bot's, means the PR no longer
+    // needs us. Other bot approvals do not replace a human review, and our own
+    // earlier approval does not clear a new request to review again.
+    if (pr.hasOtherApproval) {
       return false;
     }
 

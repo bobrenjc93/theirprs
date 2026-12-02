@@ -187,7 +187,7 @@ describe("GET /api/prs", { concurrency: false }, () => {
       [REPO]: [detail(1, {
         reviewRequests: { nodes: [{ requestedReviewer: { login: VIEWER.toUpperCase() } }] },
         latestOpinionatedReviews: {
-          nodes: [review(VIEWER.toUpperCase()), review("pytorchgreenlight", "APPROVED", "Bot")],
+          nodes: [review(VIEWER.toUpperCase()), review("automation", "APPROVED", "Bot")],
           pageInfo: { hasNextPage: false },
         },
       })],
@@ -240,25 +240,30 @@ describe("GET /api/prs", { concurrency: false }, () => {
     assert.deepEqual(await fetchPRs(prs, { [REPO]: details }), []);
   });
 
-  test("keeps Green Light and other bot-only approvals visible", async () => {
-    const result = await fetchPRs([pr(197584), pr(2)], {
-      [REPO]: [
-        detail(197584, {
-          reviewDecision: "APPROVED",
-          latestOpinionatedReviews: opinionatedReviews([
-            review("pytorchgreenlight", "APPROVED", "Bot"),
-          ]),
-        }),
-        detail(2, {
-          reviewDecision: "APPROVED",
-          latestOpinionatedReviews: opinionatedReviews([
-            review("automation", "APPROVED", "Bot"),
-            review("another-bot", "APPROVED", "Bot"),
-          ]),
-        }),
-      ],
-    });
-    assert.deepEqual(ids(result), [`${REPO}#197584`, `${REPO}#2`]);
+  test("hides Green Light approvals but keeps other bot-only approvals visible", async () => {
+    const greenLight = [
+      { reviewDecision: "APPROVED", reviews: [review("pytorchgreenlight", "APPROVED", "Bot")] },
+      { reviewDecision: "APPROVED", reviews: [review("PyTorchGreenLight", "APPROVED", "Bot")] },
+      { reviewDecision: "REVIEW_REQUIRED", reviews: [review("pytorchgreenlight", "APPROVED", "Bot")] },
+      { reviewDecision: "CHANGES_REQUESTED", reviews: [review(VIEWER), review("pytorchgreenlight", "APPROVED", "Bot")] },
+    ];
+    const otherBots = [
+      { reviewDecision: "APPROVED", reviews: [
+        review("automation", "APPROVED", "Bot"),
+        review("another-bot", "APPROVED", "Bot"),
+      ] },
+      // Only an active approval counts.
+      { reviewDecision: "REVIEW_REQUIRED", reviews: [review("pytorchgreenlight", "DISMISSED", "Bot")] },
+      { reviewDecision: "REVIEW_REQUIRED", reviews: [review("pytorchgreenlight", "COMMENTED", "Bot")] },
+    ];
+    const cases = [...greenLight, ...otherBots];
+    const prs = cases.map((_, index) => pr(index + 1));
+    const details = cases.map(({ reviewDecision, reviews }, index) => detail(index + 1, {
+      reviewDecision,
+      latestOpinionatedReviews: opinionatedReviews(reviews),
+    }));
+    const result = await fetchPRs(prs, { [REPO]: details });
+    assert.deepEqual(ids(result), otherBots.map((_, index) => `${REPO}#${greenLight.length + index + 1}`));
   });
 
   test("hides another human's approval regardless of the aggregate review decision", async () => {
@@ -313,12 +318,12 @@ describe("GET /api/prs", { concurrency: false }, () => {
     assert.deepEqual(ids(await fetchPRs(prs, { [REPO]: details })), ids(prs));
   });
 
-  test("checks later review pages for human approval and keeps fully paginated bot-only PRs", async () => {
-    const result = await fetchPRs([pr(1), pr(2)], {
-      [REPO]: [1, 2].map((number) => detail(number, {
+  test("checks later review pages for human or Green Light approval and keeps fully paginated bot-only PRs", async () => {
+    const result = await fetchPRs([pr(1), pr(2), pr(3)], {
+      [REPO]: [1, 2, 3].map((number) => detail(number, {
         reviewDecision: "APPROVED",
         latestOpinionatedReviews: opinionatedReviews([
-          review("pytorchgreenlight", "APPROVED", "Bot"),
+          review("first-bot", "APPROVED", "Bot"),
         ], { hasNextPage: true, endCursor: "first-page" }),
       })),
     }, {
@@ -329,16 +334,17 @@ describe("GET /api/prs", { concurrency: false }, () => {
       [`${REPO}#2:second-page`]: opinionatedReviews([
         review("another-bot", "APPROVED", "Bot"),
       ]),
+      [`${REPO}#3:first-page`]: opinionatedReviews([review("pytorchgreenlight", "APPROVED", "Bot")]),
     });
     assert.deepEqual(ids(result), [`${REPO}#2`]);
   });
 
   test("preserves known human approvals and blocker completeness when later review pages fail or are missing", async () => {
     const firstPages = [
-      { reviewDecision: "APPROVED", reviews: [review("pytorchgreenlight", "APPROVED", "Bot")] },
+      { reviewDecision: "APPROVED", reviews: [review("automation", "APPROVED", "Bot")] },
       { reviewDecision: "APPROVED", reviews: [review("other-reviewer", "APPROVED")] },
       { reviewDecision: "CHANGES_REQUESTED", reviews: [review(VIEWER)] },
-      { reviewDecision: "APPROVED", reviews: [review("pytorchgreenlight", "APPROVED", "Bot")] },
+      { reviewDecision: "APPROVED", reviews: [review("automation", "APPROVED", "Bot")] },
     ];
     const prs = firstPages.map((_, index) => pr(index + 1));
     const details = firstPages.map(({ reviewDecision, reviews }, index) => detail(index + 1, {
